@@ -13,7 +13,9 @@ Run `Start-UemInstallCriteria.cmd` from the project folder.
 3. Complete any installer prompts. When installation is finished, select **Installation finished - analyze**.
 4. Review the proposed WTIC settings, then copy or export the settings you want to test in UEM.
 
-Evidence and reports are saved automatically under:
+Choose an output folder in the wizard, or keep the default. The utility creates
+a unique run directory and manages all output filenames automatically. By
+default, evidence and reports are saved under:
 
 ```text
 %LOCALAPPDATA%\UemInstallCriteria\Runs
