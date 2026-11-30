@@ -94,16 +94,19 @@ $context.SelectedIndex = 0
 $pages[1].Controls.Add($context)
 $null = Add-Label $pages[1] 'Discovery folders (one per line). Defaults follow the selected context; edit only if the app installs elsewhere.' 0 80 935 45
 $roots = Add-TextBox $pages[1] 0 128 935 110 -Multiline
-$null = Add-Label $pages[1] 'Timeout (minutes)' 0 252 170 25
+$null = Add-Label $pages[1] 'Evidence and report output folder (default: LocalAppData)' 0 246 760 24
+$outputRoot = Add-TextBox $pages[1] 0 274 790 30
+$outputBrowse = Add-Button $pages[1] 'Choose folder...' 805 271 130
+$null = Add-Label $pages[1] 'Timeout (minutes)' 0 315 170 25
 $timeout = New-Object Windows.Forms.NumericUpDown
-$timeout.SetBounds(180, 250, 85, 30)
+$timeout.SetBounds(180, 313, 85, 30)
 $timeout.Minimum = 1
 $timeout.Maximum = 120
 $timeout.Value = 20
 $pages[1].Controls.Add($timeout)
-$null = Add-Label $pages[1] 'Accepted exit codes (comma-separated)' 295 252 340 25
-$successCodes = Add-TextBox $pages[1] 650 250 285 30
-$review = Add-TextBox $pages[1] 0 298 935 150 -Multiline -ReadOnly
+$null = Add-Label $pages[1] 'Accepted exit codes (comma-separated)' 295 315 340 25
+$successCodes = Add-TextBox $pages[1] 650 313 285 30
+$review = Add-TextBox $pages[1] 0 353 935 95 -Multiline -ReadOnly
 $consent = New-Object Windows.Forms.CheckBox
 $consent.Text = 'I authorize installation on this test device and scoped file/process/registry collection.'
 $consent.SetBounds(0, 466, 935, 32)
@@ -164,7 +167,7 @@ function Get-UemRootsFromForm {
 }
 function Update-UemReview {
     if ($null -eq $script:state.Installer) { return }
-    $placeholder = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'UemInstallCriteria\Runs\<automatic run folder>'
+    $placeholder = Join-Path $outputRoot.Text '<automatic run folder>'
     $command = Get-UemInstallCommand -InstallerPath $installerPath.Text -Arguments $arguments.Text -RunDirectory $placeholder
     $review.Text = @(
         "Command: `"$($command.FilePath)`" $($command.Arguments)"
@@ -232,6 +235,22 @@ $browse.Add_Click({
 $context.Add_SelectedIndexChanged({
     Set-UemDefaultRoots
     $consent.Checked = $false
+})
+$outputBrowse.Add_Click({
+    $dialog = New-Object Windows.Forms.FolderBrowserDialog
+    $dialog.Description = 'Choose where this run saves evidence and reports. The utility creates a unique app-and-timestamp subfolder.'
+    $dialog.ShowNewFolderButton = $true
+    $initial = $outputRoot.Text.Trim()
+    while ($initial -and -not [IO.Directory]::Exists($initial)) { $initial = [IO.Path]::GetDirectoryName($initial) }
+    if ($initial) { $dialog.SelectedPath = $initial }
+    try {
+        if ($dialog.ShowDialog($form) -eq 'OK') {
+            $outputRoot.Text = $dialog.SelectedPath
+            $consent.Checked = $false
+        }
+    }
+    catch { Show-UemError "Could not choose output folder: $($_.Exception.Message)" }
+    finally { $dialog.Dispose() }
 })
 $back.Add_Click({ Set-UemPage 0 })
 $candidatePicker.Add_SelectedIndexChanged({ Show-UemCard })
@@ -359,6 +378,12 @@ $next.Add_Click({
         if (-not $consent.Checked -or -not $trustConsent.Checked) { throw 'Review the package/command and select both consent boxes before installation.' }
         $selectedRoots = @(Get-UemRootsFromForm)
         if ($selectedRoots.Count -eq 0) { throw 'Choose at least one discovery folder.' }
+        $selectedOutput = $outputRoot.Text.Trim()
+        if (-not [IO.Path]::IsPathRooted($selectedOutput) -or [Management.Automation.WildcardPattern]::ContainsWildcardCharacters($selectedOutput)) {
+            throw 'Choose an absolute output folder path without wildcards.'
+        }
+        $selectedOutput = [IO.Path]::GetFullPath($selectedOutput)
+        if ([IO.File]::Exists($selectedOutput)) { throw 'The output folder path is an existing file.' }
         foreach ($root in $selectedRoots) {
             if (-not [IO.Path]::IsPathRooted($root) -or -not [IO.Directory]::Exists($root)) { throw "Discovery folder must be an existing absolute path: $root" }
             if ([IO.Path]::GetFullPath($root).TrimEnd('\') -eq [IO.Path]::GetPathRoot($root).TrimEnd('\')) { throw 'Choose application folders, not an entire drive.' }
@@ -373,7 +398,7 @@ $next.Add_Click({
         Update-UemReview
         $choice = [Windows.Forms.MessageBox]::Show($form, "Run this installation on this device?`r`n`r`n$($review.Text)`r`n`r`nSave work first. EXE packages can restart Windows if their vendor arguments allow it.", 'Confirm installation', 'YesNo', 'Warning')
         if ($choice -ne 'Yes') { return }
-        $script:state.RunDirectory = New-UemRunDirectory -AppName $appName.Text.Trim()
+        $script:state.RunDirectory = New-UemRunDirectory -AppName $appName.Text.Trim() -BasePath $selectedOutput
         $configuration = [pscustomobject]@{
             AppName = $appName.Text.Trim(); InstallerPath = $installerPath.Text
             InstallerSHA256 = $script:state.Installer.SHA256; Arguments = $arguments.Text
@@ -414,6 +439,7 @@ $form.Add_FormClosing({
 })
 
 Set-UemDefaultRoots
+$outputRoot.Text = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'UemInstallCriteria\Runs'
 Set-UemPage 0
 if ($SmokeTest) {
     $form.Opacity = 0
@@ -433,6 +459,9 @@ if ($SmokeTest) {
         }
         if ($candidatePicker.Items[0] -notlike 'Candidate 1 - File:*' -or $resultSummary.Text -notmatch 'not strength' -or $settingsText.Text -notmatch 'does not indicate recommendation strength') {
             throw 'Wizard must label candidates neutrally, not rank recommendation strength.'
+        }
+        if ($outputRoot.Text -ne (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'UemInstallCriteria\Runs')) {
+            throw 'Wizard default output destination is incorrect.'
         }
         $script:state.SmokePassed = $true
         $form.Close()
