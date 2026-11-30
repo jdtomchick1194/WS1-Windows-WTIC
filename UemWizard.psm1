@@ -157,6 +157,11 @@ function ConvertTo-UemSettingsCard {
             $settings.Add([pscustomobject]@{ Field = 'Hive'; Value = $parts[0] })
             $settings.Add([pscustomobject]@{ Field = 'Key path'; Value = $parts[1] })
             $settings.Add([pscustomobject]@{ Field = 'Registry view'; Value = $Candidate.RegistryView })
+            if ($Candidate.ValueName) {
+                $settings.Add([pscustomobject]@{ Field = 'Value name'; Value = $Candidate.ValueName })
+                $settings.Add([pscustomobject]@{ Field = 'Version comparison'; Value = $Candidate.VersionComparison })
+                $settings.Add([pscustomobject]@{ Field = 'Version'; Value = $Candidate.VersionValue })
+            }
         }
         'MSI product code' {
             $settings.Add([pscustomobject]@{ Field = 'Criteria type'; Value = 'App Exists (MSI product code)' })
@@ -166,7 +171,13 @@ function ConvertTo-UemSettingsCard {
     }
     $guidance = 'Validate the proposed condition through the UEM agent before deployment. Console field labels can vary by version.'
     if ($Candidate.Type -eq 'Registry') {
-        $guidance += ' Use the indicated registry view; do not combine manual WOW6432Node insertion with automatic redirection. Key existence does not enforce the observed version.'
+        $guidance += ' Use the indicated registry view; do not combine manual WOW6432Node insertion with automatic redirection.'
+        if ($Candidate.ValueName) {
+            $guidance += ' Verify your UEM version supports version comparison for Registry Exists. This value comparison prevents an older DisplayVersion from satisfying the condition.'
+        }
+        else {
+            $guidance += ' This key was newly observed after installation; verify that it is app-specific and use UEM post-install validation.'
+        }
     }
     if ($Candidate.Type -eq 'MSI product code') { $guidance += ' Confirm user/machine context. Product codes may change between releases.' }
     [pscustomobject]@{
@@ -243,7 +254,8 @@ function Get-UemDiscoveryReport {
         'Only EXEs under selected roots and uninstall registrations were collected. Reparse points were skipped.'
         'Executable content is not hashed during discovery. Comparison uses file version, length, last-write time, and observed file events.'
         'Name filtering and temporary-folder exclusions are heuristic; concurrent activity can contaminate results.'
-        'Registry recommendations check key existence only. A changed registration may have existed before installation.'
+        'Registry version recommendations use the uninstall DisplayVersion value; verify UEM version-comparison support and registry view.'
+        'Pre-existing registration keys without a comparable increasing version are suppressed instead of recommending key existence.'
         'Nonexistence recommendations and arbitrary registry-value discovery are not implemented.'
         'Process polling can miss short-lived descendants; service/task handoffs are not reliably attributable. User confirmation is required.'
     )
@@ -408,7 +420,11 @@ function Invoke-UemWizardRun {
         )
         if ($report.Cards.Count -eq 0) { $text += 'No matching changed criteria found. Check scope/name, existing installation state, and vendor results.' }
         foreach ($card in $report.Cards) { $text += @((Format-UemSettingsCard $card), '', '-----', '') }
-        $text += @('COLLECTION WARNINGS') + @($issues.ToArray()) + @('', 'LIMITATIONS') + @($report.Limitations)
+        $text += @('COLLECTION WARNINGS') + @($issues.ToArray())
+        if ($report.SuppressedCandidates.Count) {
+            $text += @('', 'SUPPRESSED REGISTRY CANDIDATES') + @($report.SuppressedCandidates | ForEach-Object { "$($_.Target): $($_.Reason)" })
+        }
+        $text += @('', 'LIMITATIONS') + @($report.Limitations)
         [IO.File]::WriteAllLines((Join-Path $RunDirectory 'UEM-settings.txt'), [string[]]$text, (New-Object Text.UTF8Encoding($false)))
         $report
     }

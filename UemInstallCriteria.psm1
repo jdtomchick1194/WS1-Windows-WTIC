@@ -202,6 +202,7 @@ function Compare-UemSnapshot {
         $beforeEntries[$entry.Identity] = $entry
     }
     $afterEntries = @{}
+    $suppressedCandidates = New-Object 'System.Collections.Generic.List[object]'
     $candidates = @(
         foreach ($file in @($After.Files)) {
             $old = $beforeFiles[$file.Path]
@@ -239,13 +240,59 @@ function Compare-UemSnapshot {
             }
             if (-not $changed) { continue }
             $isMsi = $entry.WindowsInstaller -and $entry.KeyName -match '^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$'
+            $version = $null
+            $hasVersion = [version]::TryParse([string]$entry.DisplayVersion, [ref]$version)
+            $valueName = $null
+            $versionComparison = $null
+            $versionValue = $null
+            if (-not $isMsi -and $hasVersion) {
+                if ($null -ne $old) {
+                    $previousVersion = $null
+                    $hadPreviousVersion = [version]::TryParse([string]$old.DisplayVersion, [ref]$previousVersion)
+                    if ($hadPreviousVersion -and $version -le $previousVersion) {
+                        $suppressedCandidates.Add([pscustomobject]@{
+                            Type = 'Registry'
+                            Target = "$($entry.Hive)\$($entry.KeyPath)"
+                            Reason = "The key existed before installation and its DisplayVersion did not increase ($($old.DisplayVersion) to $($entry.DisplayVersion)); a key-exists condition could already be true."
+                        })
+                        continue
+                    }
+                }
+                $valueName = 'DisplayVersion'
+                $versionComparison = 'Greater than or equal to'
+                $versionValue = $version.ToString()
+            }
+            elseif (-not $isMsi -and $null -ne $old) {
+                $suppressedCandidates.Add([pscustomobject]@{
+                    Type = 'Registry'
+                    Target = "$($entry.Hive)\$($entry.KeyPath)"
+                    Reason = if (-not $hasVersion) {
+                        "The key existed before installation and DisplayVersion '$($entry.DisplayVersion)' is not a comparable numeric version; key existence alone cannot detect this install/update."
+                    }
+                    else {
+                        'The key existed before installation and a version-aware condition could not be established.'
+                    }
+                })
+                continue
+            }
             [pscustomobject]@{
                 TypeOrder = if ($isMsi) { 2 } else { 3 }
                 Type = if ($isMsi) { 'MSI product code' } else { 'Registry' }
                 Target = if ($isMsi) { $entry.KeyName } else { "$($entry.Hive)\$($entry.KeyPath)" }
                 RegistryView = $entry.View
+                ValueName = $valueName
+                VersionComparison = $versionComparison
+                VersionValue = $versionValue
                 ObservedVersion = $entry.DisplayVersion
-                SuggestedCondition = if ($isMsi) { 'App exists using this MSI product code' } else { 'Registry key exists' }
+                SuggestedCondition = if ($isMsi) {
+                    'App exists using this MSI product code'
+                }
+                elseif ($hasVersion) {
+                    "Registry Exists; DisplayVersion >= $version"
+                }
+                else {
+                    'Registry key exists'
+                }
                 Change = if ($null -eq $old) { 'Added' } else { 'Changed' }
                 Evidence = "Uninstall registration matched '$AppName': $($entry.DisplayName)."
                 Caveat = 'Registration can precede completion or remain after uninstall. Confirm app identity, UEM registry-view handling, and evaluation context; HKCU refers to the evaluating user. MSI product codes can change between releases.'
@@ -253,13 +300,15 @@ function Compare-UemSnapshot {
         }
     )
     [pscustomobject]@{
-        SchemaVersion = 2
+        SchemaVersion = 3
         AppName = $AppName
         Ordering = 'TypeOrder groups candidate types for display; it is not a recommendation-strength or confidence score.'
         Candidates = @($candidates | Sort-Object TypeOrder, Target)
+        SuppressedCandidates = @($suppressedCandidates.ToArray())
         Limitations = @(
             'These are proposed criteria, not validated UEM configuration or proof of installation success.'
             'File candidates cover only the explicitly monitored paths; AppName filters uninstall registrations only.'
+            'Existing uninstall keys are not recommended using key existence alone; version-aware DisplayVersion checks are used when possible.'
             'Unchanged existing installations produce no candidates. Concurrent changes may be unrelated to the installer.'
             'Test proposed criteria before installation, after installation, after update, and after uninstall in the actual UEM execution context.'
         )

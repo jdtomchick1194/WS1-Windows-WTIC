@@ -191,7 +191,8 @@ function Show-UemResults($Report) {
         [void]$candidatePicker.Items.Add("Candidate $($index + 1) - $($card.Type): $($card.Target)")
     }
     $warningCount = @($Report.Run.CollectionIssues).Count
-    $resultSummary.Text = "$($script:state.Cards.Count) proposed criteria; $warningCount collection warning(s). Order groups types, not strength. Review evidence and test in UEM; candidates are not automatically combined."
+    $suppressedCount = if ($null -ne $Report.PSObject.Properties['SuppressedCandidates']) { @($Report.SuppressedCandidates).Count } else { 0 }
+    $resultSummary.Text = "$($script:state.Cards.Count) proposed criteria; $suppressedCount unsafe registry candidate(s) suppressed; $warningCount collection warning(s). Order groups types, not strength. Review evidence and test in UEM."
     $copy.Enabled = $script:state.Cards.Count -gt 0
     if ($script:state.Cards.Count) { $candidatePicker.SelectedIndex = 0 }
     else { $settingsText.Text = 'No matching changed criteria found. Check the application name, discovery folders, existing installation state, and vendor installation results. Show evidence for collection warnings.' }
@@ -452,6 +453,7 @@ if ($SmokeTest) {
         $script:state.RunDirectory = 'C:\SyntheticEvidence'
         Show-UemResults ([pscustomobject]@{
             Cards = @((ConvertTo-UemSettingsCard $candidate))
+            SuppressedCandidates = @()
             Run = [pscustomobject]@{ CollectionIssues = @() }
         })
         if ($settingsText.Text -notmatch 'Greater than or equal to' -or -not $copy.Enabled -or $pages[3].Visible -ne $true) {
