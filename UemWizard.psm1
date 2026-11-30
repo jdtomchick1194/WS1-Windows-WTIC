@@ -26,6 +26,11 @@ function New-UemRunDirectory {
         [Parameter(Mandatory)][string]$AppName,
         [string]$BasePath = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'UemInstallCriteria\Runs')
     )
+    if (-not [IO.Path]::IsPathRooted($BasePath) -or [Management.Automation.WildcardPattern]::ContainsWildcardCharacters($BasePath)) {
+        throw 'Choose an absolute output folder path without wildcards.'
+    }
+    $BasePath = [IO.Path]::GetFullPath($BasePath)
+    if ([IO.File]::Exists($BasePath)) { throw "Output folder path is an existing file: $BasePath" }
     $safeName = [regex]::Replace($AppName, '[^a-zA-Z0-9_-]', '-').Trim('-')
     if (-not $safeName) { $safeName = 'Application' }
     if ($safeName.Length -gt 50) { $safeName = $safeName.Substring(0, 50) }
