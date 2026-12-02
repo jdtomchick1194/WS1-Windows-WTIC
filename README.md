@@ -1,84 +1,93 @@
 # UEM Install Criteria
 
-A Windows utility that helps administrators identify **When to Call Install Complete (WTIC)** criteria for Windows applications deployed through Workspace ONE UEM.
+A Windows wizard that installs a supplied EXE/MSI on a test device, compares
+local evidence, and proposes Workspace ONE UEM **When to Call Install Complete**
+settings.
 
-The guided wizard runs a supplied installer on a test device, observes selected file and process activity, compares before-and-after evidence, and presents copyable UEM settings. It does not configure UEM automatically.
+## Start here
 
-## Get started
+For a single-executable deployment, run **`UemInstallCriteria.exe`**.
+To run from source instead, double-click **`Start-UemInstallCriteria.cmd`**.
 
-Run `Start-UemInstallCriteria.cmd` from the project folder.
-
-1. Select a trusted EXE or MSI installer. Enter the installed app's name and any vendor-documented installation arguments.
-2. Review the command, installation context, and discovery folders. Confirm that you authorize the test installation.
-3. Complete any installer prompts. When installation is finished, select **Installation finished - analyze**.
-4. Review the proposed WTIC settings, then copy or export the settings you want to test in UEM.
+1. Browse to a trusted installer, enter the installed app's name and any
+   vendor-supported installation arguments.
+2. Review the command, context, and prefilled discovery folders. Confirm consent.
+3. Let installation run, complete any vendor prompts, and confirm
+   **Installation finished - analyze** when ready.
+4. Review the proposed UEM settings card and choose **Copy UEM settings**.
 
 Choose an output folder in the wizard, or keep the default. The utility creates
-a unique run directory and manages all output filenames automatically. By
-default, evidence and reports are saved under:
+a unique run directory and manages all output filenames automatically. The
+default evidence location is:
 
 ```text
-%LOCALAPPDATA%\UemInstallCriteria\Runs
+%LOCALAPPDATA%\UemInstallCriteria\Runs\<timestamp>-<app>-<unique-id>
 ```
 
-## Requirements
+Use **Open results folder**, **Export settings**, and **Show evidence / warnings**
+from the wizard. All candidates are available in the results dropdown.
+Display order groups types; it does not rank recommendation strength.
+New reports use schema version 3 and `TypeOrder` instead of `Rank`; CLI
+commands and parameters are unchanged.
 
-- Windows with an interactive desktop.
-- Windows PowerShell 5.1 and Windows Forms.
-- Local WMI/CIM access for installer-process observation.
-- Windows Installer for MSI inspection and installation.
-- Permission to run the project scripts and the selected installer.
-- Same-account administrator elevation when testing a machine-wide installation.
+## Important boundaries
 
-No third-party PowerShell modules, PowerShell 7, .NET SDK, Workspace ONE credentials, or UEM API access are required. Follow your organization's script-execution and application-control policies.
+Use a designated test device: the wizard really runs the installer after
+consent. It does not uninstall an existing app, delete profiles, terminate
+installers, restore the device, or configure UEM.
 
-## Distributing the wizard
+It discovers EXEs in selected folders and reads uninstall registrations;
+it does not search arbitrary registry keys/values. Process/quiet-period
+observation cannot prove service-handoff completion, so admin confirmation
+is required. Proposed settings still need testing through the UEM agent.
 
-Keep all five files together in the same folder; copying only the launcher will not work:
+Allowed detection families are file, registry, and MSI product-code criteria.
+Numeric uninstall `DisplayVersion` values can produce a Registry Exists
+version comparison, avoiding key-exists-only false positives on upgrades.
+Automatic recommendations currently cover existence, not nonexistence.
 
-| File | Purpose |
-| --- | --- |
-| `Start-UemInstallCriteria.cmd` | Wizard launcher |
-| `Start-UemInstallCriteria.ps1` | Windows GUI |
-| `Invoke-UemWizardWorker.ps1` | Background installation and observation worker |
-| `UemWizard.psm1` | Evidence discovery, process observation, and UEM settings |
-| `UemInstallCriteria.psm1` | Installer inspection and comparison logic |
+Requires Windows PowerShell 5.1 and permission to run scripts under your
+organization's policy. Machine-wide tests request same-account administrator
+elevation when needed. EXE silent/scope switches must come from the vendor.
 
-No application installer is bundled.
+## Single-executable distribution
 
-## What it checks
+The generated `UemInstallCriteria.exe` contains the wizard, worker, and
+required modules. Build or refresh it from the project folder with:
 
-- EXE/MSI signature and package metadata.
-- Executable metadata in the folders selected for the test.
-- Machine uninstall registrations, and current-user uninstall registrations in current-user mode.
-- Installer process and executable-file activity observed during the test.
+```powershell
+powershell.exe -NoProfile -File .\Build-Executable.ps1
+```
 
-Candidate order groups criterion types; it **does not** indicate which setting is strongest. Review the app identity, evidence, and caveats for every candidate.
+Distribute only `UemInstallCriteria.exe` to run the wizard; no launcher,
+PowerShell scripts, or modules need to accompany it. It uses Windows
+PowerShell 5.1 and Windows components already required by the wizard, and
+extracts hash-checked runtime files under
+`%LOCALAPPDATA%\UemInstallCriteria\Runtime`. This cache is separate from the
+configurable evidence output folder. The source remains modular, and the
+advanced CLI remains separate. The executable is unsigned; hash checks do
+not authenticate its publisher, so follow organizational application-control
+and signing policies.
 
-The utility can propose File Exists, Registry Exists, and MSI product-code criteria. Automatic recommendations for File Does Not Exist, Registry Does Not Exist, arbitrary vendor registry keys/values, and registry-value comparisons are not implemented.
+Building requires the `ps2exe` PowerShell module; it is not required on
+devices that run the generated executable.
 
-## Important safety and validation notes
+## Technical details and advanced usage
 
-**Use a designated test device**, preferably a disposable VM. The wizard runs the installer you choose after you confirm consent; it is not a sandbox and does not roll back changes, uninstall an existing app, delete profiles, or force-close processes.
-
-Service or scheduled-task handoffs may outlive the tracked installer processes. The wizard therefore asks you to confirm installation completion before analysis. Its recommendations are hypotheses, not proof of a healthy installation. Validate the selected WTIC criterion through the Workspace ONE UEM agent before deployment.
-
-The wizard does not upload evidence or change UEM settings. Run artifacts may contain machine/user identifiers, application names, file paths, installer arguments, and vendor logs. Review them before sharing.
-
-## Advanced CLI and documentation
-
-The existing `Invoke-UemInstallCriteria.ps1` CLI remains available with `Inspect`, `Snapshot`, and `Compare` modes for manual workflows.
-
-See [`TECHNICAL-GUIDE.md`](TECHNICAL-GUIDE.md) for detailed dependencies, background checks, evidence-file descriptions, usage, troubleshooting, limitations, and CLI examples.
+The [technical and usage guide](TECHNICAL-GUIDE.md) explains every background
+check, output file, UEM field mapping, limitation, and troubleshooting step.
+It also documents the existing `Inspect`, `Snapshot`, and `Compare` CLI for
+advanced/manual workflows.
 
 ## Tests
-
-Run the synthetic tests on Windows:
 
 ```powershell
 powershell.exe -NoProfile -File .\tests\Run-Tests.ps1
 pwsh.exe -NoProfile -File .\tests\Run-Tests.ps1
 powershell.exe -NoProfile -STA -File .\Start-UemInstallCriteria.ps1 -SmokeTest
+powershell.exe -NoProfile -File .\Build-Executable.ps1
+.\UemInstallCriteria.exe -end -SmokeTest
 ```
 
-The tests use synthetic evidence and fixture processes; they do not install a real application or inventory installed apps.
+Tests use synthetic evidence, mocked registry collection, and short-lived
+fixture processes; no real application is installed or inventoried.

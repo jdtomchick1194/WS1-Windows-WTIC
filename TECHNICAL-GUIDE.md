@@ -27,7 +27,8 @@ that UEM will evaluate the condition correctly. The utility never changes UEM.
 | Copy settings, export readable settings, open evidence folder | Implemented |
 | Discover arbitrary vendor registry keys/values | Not implemented |
 | Recommend File Does Not Exist or Registry Does Not Exist | Not implemented |
-| Generate registry-value comparison settings | Not implemented |
+| Generate version comparisons for uninstall `DisplayVersion` values | Implemented when numeric/comparable |
+| Discover arbitrary vendor registry values | Not implemented |
 | Run as SYSTEM or impersonate another user | Not implemented |
 | Validate through the UEM agent or import settings into UEM | Not implemented |
 | Automatically uninstall, roll back, or restore profiles | Not implemented |
@@ -39,33 +40,32 @@ general application-inventory detection is not generated.
 
 ## 2. Quick start: the wizard
 
-### Dependencies for Start-UemInstallCriteria.cmd
+### Runtime dependencies
 
 **No third-party packages, PowerShell Gallery modules, SDKs, or separate
-application installation are required for the utility itself.** It uses
-Windows components, but those components must be available and permitted by
-device policy.
+application installation are required on a device running the compiled
+executable. The utility uses Windows components, which must be available and
+permitted by device policy.
 
 | Dependency | Required for | Details |
 | --- | --- | --- |
 | Windows with an interactive desktop | Wizard | Intended for Windows desktop test devices. The GUI is not a headless, service, Server Core, Linux, or macOS interface. Other Windows editions/configurations have not been independently certified. |
-| Command Prompt (`cmd.exe`) | Double-click launcher | Executes the `.cmd` file using the normal Windows file association. |
-| **Windows PowerShell 5.1** (`powershell.exe`) | Launcher and worker | The launcher explicitly invokes `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`. The `v1.0` directory name is standard and does not mean PowerShell 1.0. PowerShell 7 (`pwsh.exe`) alone is not a replacement for this launcher dependency. |
-| Windows PowerShell's **.NET Framework** runtime | GUI and engine | Requires the framework assemblies `System.Windows.Forms` and `System.Drawing`, plus standard file, registry, security, and event APIs. These normally accompany desktop Windows/Windows PowerShell. A modern .NET runtime or SDK alone is not a replacement for these framework components. |
+| **Windows PowerShell 5.1** engine and its **.NET Framework** runtime | Compiled EXE and source wizard | The EXE hosts the Windows PowerShell engine; the source `.cmd` launcher invokes `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`. The `v1.0` directory name is standard and does not mean PowerShell 1.0. PowerShell 7 alone is not a replacement for this runtime. Requires `System.Windows.Forms`, `System.Drawing`, and standard file, registry, security, and event APIs. A modern .NET runtime or SDK alone is not a replacement. |
+| Command Prompt (`cmd.exe`) | Source `.cmd` launcher only | Not required when launching `UemInstallCriteria.exe`. |
 | Built-in PowerShell commands/modules | Collection and execution | Uses commands including `Get-AuthenticodeSignature`, `Get-FileHash`, `Get-CimInstance` from `CimCmdlets`, `Start-Process`, and `Register-ObjectEvent`. No non-Windows module is imported. |
 | Local **WMI/CIM**, including `Win32_Process` | Process observation | The local Windows Management Instrumentation infrastructure must be available and accessible. The engine polls local process identities; it does not require remote WinRM configuration. |
 | **Windows Installer COM API** and `msiexec.exe` | MSI inspection/installation only | Uses `WindowsInstaller.Installer` to read MSI properties and `%SystemRoot%\System32\msiexec.exe` to install MSI packages. These are not used to inspect an EXE's version resources. |
-| Permission to execute the scripts and chosen installer | Launch and installation | Execution policy, script signing, application control, and endpoint protection must allow the launcher, scripts, modules, and package. The launcher does not bypass policy. Files downloaded from the Internet may need organizational approval/trust handling before scripts can run. |
+| Organizational application-control and signing policy | Launch and installation | The source launcher does not bypass PowerShell execution policy. The compiled EXE is unsigned by default and may be governed differently by AppLocker, WDAC, endpoint protection, or organizational policy; do not assume `.ps1` execution policy controls it. Obtain required review/signing approval before distribution. The selected installer must also be permitted. |
 | Read access to the project/package/scope and write access to the chosen output folder | Evidence collection | The account needs to read the utility files and installer, inspect the selected scope, and create/write the chosen output folder. The default is `%LOCALAPPDATA%\UemInstallCriteria\Runs`; the wizard lets you choose another folder for each run. Space requirements vary with inventory size and vendor logs. |
 | Same-account administrator elevation | Machine-wide test only | Not required just to open the wizard. Machine-wide mode requests UAC elevation when needed; using another account's credentials is rejected. Current-account installation still depends on the vendor package's privilege requirements. |
 | Vendor package prerequisites and connectivity | Depends on the chosen app | Supply any runtime, network/proxy access, licensing, or installation arguments required by that application. Online bootstrappers may need Internet access. Windows signature trust/revocation checks may also use the network. The utility has no mandatory cloud backend or upload service. |
 
-### Required distribution files: keep all five together
+### Source-based distribution: keep all five files together
 
 > **IMPORTANT:** Copy all five files below into the **same folder** on the
-> destination device. Copying only the `.cmd` launcher is not sufficient.
-> Preserve the filenames; the launcher and scripts locate their dependencies
-> relative to that folder.
+> destination device when running the source version. Copying only the `.cmd`
+> launcher is not sufficient. Preserve the filenames; the launcher and
+> scripts locate their dependencies relative to that folder.
 
 | Required file | Purpose |
 | --- | --- |
@@ -77,9 +77,41 @@ device policy.
 
 `Invoke-UemInstallCriteria.ps1` is additionally needed for the advanced CLI.
 The README, this guide, and `tests\` are useful but not required to launch
-the wizard. No installer is bundled.
+the source wizard. No installer is bundled.
 
-**Not required:** PowerShell 7, Python, Node.js, Git, Visual Studio, a .NET SDK,
+### Single-executable distribution
+
+```powershell
+powershell.exe -NoProfile -File .\Build-Executable.ps1
+```
+
+The build produces `UemInstallCriteria.exe`, which contains the wizard,
+background worker, and both modules. Distribute this one `.exe` to run the
+wizard; the `.cmd` launcher, generated `.ps1`, and four wizard source files
+do not need to accompany it. The advanced CLI remains separate and requires
+`Invoke-UemInstallCriteria.ps1` and `UemInstallCriteria.psm1`.
+
+The EXE extracts its embedded files to a hash-keyed runtime folder under
+`%LOCALAPPDATA%\UemInstallCriteria\Runtime`, then checks their SHA-256 values
+before use. This cache is separate from the configurable evidence/report
+output folder. The checks detect corruption but do not authenticate the
+publisher. The output is unsigned; follow organization signing and
+application-control requirements.
+
+Building requires the `ps2exe` PowerShell module (tested with version 1.0.17);
+it is a build-time dependency only and is not required on target devices. To
+install it when needed:
+
+```powershell
+Install-Module ps2exe -Scope CurrentUser
+```
+
+The repository continues to keep the implementation modular. Rebuild the
+EXE after changing any bundled source; the generated executable is the
+distribution artifact, not the editable source of truth.
+
+**Not required on target devices:** PowerShell 7, Python, Node.js, Git,
+Visual Studio, a .NET SDK, the ps2exe module,
 the Workspace ONE UEM console/agent, UEM credentials, or UEM API access.
 The actual UEM agent/environment is required later to validate the proposed
 settings against a real deployment.
@@ -101,13 +133,25 @@ existing installation can legitimately produce no candidates.
 
 ### Step 1: Launch and select the package
 
-Double-click:
+For the one-file executable, run:
+
+```text
+C:\Users\jtomchick\Projects\UemInstallCriteria\UemInstallCriteria.exe
+```
+
+For the source-based wizard, double-click:
 
 ```text
 C:\Users\jtomchick\Projects\UemInstallCriteria\Start-UemInstallCriteria.cmd
 ```
 
-Alternatively:
+The generated PowerShell bundle can also be run directly for diagnostics:
+
+```powershell
+powershell.exe -NoProfile -File .\UemInstallCriteria-Standalone.ps1
+```
+
+Or launch the source wizard directly:
 
 ```powershell
 Set-Location 'C:\Users\jtomchick\Projects\UemInstallCriteria'
@@ -221,7 +265,7 @@ Each card provides the relevant UEM-style fields:
 | Family | Fields shown |
 | --- | --- |
 | File Exists | Directory path, filename, and minimum version when numeric |
-| Registry Exists | Hive, logical key path, registry view |
+| Registry Exists | Hive, logical key path, registry view, and numeric `DisplayVersion` comparison when available |
 | MSI product code | App Exists criterion and ProductCode |
 
 Example from the earlier Chrome experiment:
@@ -238,6 +282,18 @@ Version: 158.0.8127.89
 That version is historical test evidence, not a hardcoded requirement for
 future Chrome deployments.
 
+For an existing Notepad++ installation upgraded from `8.7.9.1` to `8.9.9.1`,
+the Registry Exists card should target the uninstall key's **DisplayVersion**
+value with **Version >= 8.9.9.1**. Checking only the existing
+`...\Uninstall\Notepad++` key would also match the older version.
+
+Do not assume `...\Uninstall\Notepad++\<GUID>` exists. MSI uninstall
+registrations commonly use a GUID as a direct subkey of `...\Uninstall`;
+they are not generally nested under an EXE installer's named `Notepad++` key.
+Use the exact hive, view, key, and value observed on the test device. A GUID
+key can be used as an MSI product-code criterion only when Windows Installer
+registration evidence confirms that it is the product code.
+
 Use:
 
 - **Copy UEM settings** to copy the selected card, rationale, and caveats.
@@ -253,7 +309,9 @@ are an entry guide, not a UEM import format.
 For registry criteria, select the correct 32-/64-bit registry view. Do not
 both insert `WOW6432Node` manually and enable automatic redirection without
 understanding the console's behavior. HKCU must be evaluated for the intended
-user. Key existence does not enforce the observed DisplayVersion.
+user. For uninstall registrations with numeric `DisplayVersion`, the wizard
+includes a value-version comparison so older versions do not pass merely
+because the uninstall key exists. See the Notepad++ example below.
 
 Validate the proposed condition through the real UEM agent:
 
@@ -320,6 +378,10 @@ that their workers/installers are no longer active.
 
 | Component | Responsibility |
 | --- | --- |
+| `Build-Executable.ps1` | Builds the one-file Windows EXE using the build-time `ps2exe` module |
+| `Build-Standalone.ps1` | Generates the intermediate single-file PowerShell bundle from modular source |
+| `UemInstallCriteria.exe` | One-file wizard distribution; extracts and verifies embedded runtime files |
+| `UemInstallCriteria-Standalone.ps1` | Intermediate self-contained wizard bundle used by the EXE build |
 | `Start-UemInstallCriteria.cmd` | Launch Windows PowerShell in STA mode without execution-policy bypass |
 | `Start-UemInstallCriteria.ps1` | Windows Forms wizard, consent, run creation, worker launch, progress polling, copy/export actions |
 | `Invoke-UemWizardWorker.ps1` | Read configuration, run the engine, publish progress/failure status |
@@ -454,10 +516,12 @@ Values 1 and 3 mean file and registry candidates were found without an MSI
 product-code candidate. The wizard's sequential Candidate labels are separate
 from these type groups.
 
-**Report JSON compatibility:** New comparison reports use `SchemaVersion: 2`,
+**Report JSON compatibility:** New comparison reports use `SchemaVersion: 3`,
 replace candidate `Rank` with `TypeOrder`, and include an `Ordering` explanation.
 Consumers that previously read `Rank` must update to `TypeOrder` for grouping,
-not use it as a quality score. Existing saved reports are not rewritten.
+not use it as a quality score. Reports also include
+`SuppressedCandidates` for registry keys unsafe to recommend using key
+existence alone. Existing saved reports are not rewritten.
 Installer-inspection and snapshot JSON remain schema version 1; CLI modes
 and parameters are unchanged.
 
@@ -469,10 +533,13 @@ Numeric file versions produce `Greater than or equal to`. Non-numeric versions
 produce existence-only suggestions. Hashes or metadata are evidence, not
 proposed hash-based UEM checks.
 
-Registry key existence may already have been true at baseline when only its
-version or publisher changed. A file touched during installation may also
-already satisfy the proposed condition. Review those cases before relying
-on the generated setting to enforce a new version.
+An uninstall key may already have been true at baseline. When its comparable
+numeric `DisplayVersion` advances, the report uses a Registry Exists
+version-value condition instead. If the key existed but its version did not
+advance or is not comparable, it is listed under `SuppressedCandidates`
+rather than presented as a key-exists recommendation. A file touched during
+installation may also already satisfy the proposed condition. Review the
+evidence before relying on any generated setting to enforce a new version.
 
 Unchanged artifacts produce no candidates unless an executable event was
 observed. Deleted artifacts do not generate nonexistence criteria. No
@@ -575,10 +642,13 @@ consent/hash checks, process tracking, cancellation, failure codes, and timeout.
 powershell.exe -NoProfile -File .\tests\Run-Tests.ps1
 pwsh.exe -NoProfile -File .\tests\Run-Tests.ps1
 powershell.exe -NoProfile -STA -File .\Start-UemInstallCriteria.ps1 -SmokeTest
+powershell.exe -NoProfile -File .\Build-Executable.ps1
+.\UemInstallCriteria.exe -end -SmokeTest
 ```
 
-The GUI smoke test opens/closes the form with synthetic settings. It does
-not collect app state or launch an installer. Real vendor installation via
+The GUI smoke tests open/close the form with synthetic settings. The EXE smoke
+test passes `-SmokeTest` to the bundled wizard. They do not collect app state
+or launch an installer. Real vendor installation via
 the full wizard, same-account UAC interaction, and actual UEM-agent evaluation
 still need designated-device acceptance testing.
 
@@ -589,7 +659,7 @@ evidence correlation, and better handling of reboot-dependent validation.
 ## 9. References
 
 - [Deploying Workspace ONE UEM applications to Windows devices](https://techzone.omnissa.com/resource/deploying-workspace-one-uem-applications-windows-devices#multiuser-considerations)
-- [Comparison operators in Windows Application Management, KB 87777](https://kb.omnissa.com/s/article/87777)
+- [Comparison operators in Windows Application Management, KB 87777](https://kb.omnissa.com/s/article/87777) — includes version and registry-value comparisons for Registry Exists.
 - [Windows Software Distribution desired-state behavior, KB 85289](https://kb.omnissa.com/s/article/85289)
 
 The source files define current utility behavior. Vendor documentation and
